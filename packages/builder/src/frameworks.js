@@ -1,6 +1,7 @@
 // Экспорт в React и Vue из того же дерева элементов, что и HTML: разметка совпадает до элемента.
 // Компоненты — из components.js. Проверка: страницы рендерятся на сервере (React SSR, Vue SSR)
 // и сравниваются с уже проверенной HTML-версией — пиксели и геометрия.
+import { resDir } from './paths.js';
 import { SCROLLBAR_JS, FLUID_JS } from './scrollbars.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -571,7 +572,7 @@ export const CATALOG_CSS = `
 function siteCss(siteDir, pages, fontsOut) {
   const parts = [];
   let fonts = '';
-  const fontsCss = path.join(siteDir, 'fonts.css');
+  const fontsCss = path.join(resDir(siteDir), 'fonts.css');
   if (fs.existsSync(fontsCss)) {
     fs.mkdirSync(fontsOut, { recursive: true });
     fonts = (fs.readFileSync(fontsCss, 'utf8').replace(/url\((file:[^)]+)\)/g, (m, u) => {
@@ -581,8 +582,8 @@ function siteCss(siteDir, pages, fontsOut) {
       return `url(/fonts/${name})`;
     }));
   }
-  for (const f of fs.readdirSync(siteDir).filter((n) => /^extra-\d+\.css$/.test(n))) fonts += '\n' + fs.readFileSync(path.join(siteDir, f), 'utf8');
-  parts.push(fs.readFileSync(path.join(siteDir, 'tokens.css'), 'utf8'));
+  for (const f of fs.readdirSync(resDir(siteDir)).filter((n) => /^extra-\d+\.css$/.test(n))) fonts += '\n' + fs.readFileSync(path.join(resDir(siteDir), f), 'utf8');
+  parts.push(fs.readFileSync(path.join(resDir(siteDir), 'tokens.css'), 'utf8'));
   const seen = new Set();
   for (const p of pages) {
     // fw.css — стили страницы с классами компонентов (если компоненты собраны), иначе рабочие
@@ -763,7 +764,7 @@ ${overlays ? `  // окно из прототипа (Open overlay): страни
   if (o.icons.size) files['src/icons.js'] = o.icons.module();
   files['AGENTS.md'] = agentsMd('react', { pages, comps, resp, routesList, css: o.css, icons: o.icons.size, meta });
   writeFiles(root, files);
-  if (fs.existsSync(path.join(siteDir, 'assets'))) fs.cpSync(path.join(siteDir, 'assets'), path.join(root, 'public/assets'), { recursive: true });
+  if (fs.existsSync(path.join(resDir(siteDir), 'assets'))) fs.cpSync(path.join(resDir(siteDir), 'assets'), path.join(root, 'public/assets'), { recursive: true });
   return { dir: root, keep: o.keep };
 }
 
@@ -834,7 +835,7 @@ ${overlays ? `  <dialog ref="dialog" class="ds-overlay" @close="overlay = null" 
   if (o.icons.size) files['src/icons.js'] = o.icons.module();
   files['AGENTS.md'] = agentsMd('vue', { pages, comps, resp, routesList, css: o.css, icons: o.icons.size, meta });
   writeFiles(root, files);
-  if (fs.existsSync(path.join(siteDir, 'assets'))) fs.cpSync(path.join(siteDir, 'assets'), path.join(root, 'public/assets'), { recursive: true });
+  if (fs.existsSync(path.join(resDir(siteDir), 'assets'))) fs.cpSync(path.join(resDir(siteDir), 'assets'), path.join(root, 'public/assets'), { recursive: true });
   return { dir: root, keep: o.keep };
 }
 

@@ -33,6 +33,7 @@ import { mergePackages } from './merge.js';
 import { auditDesign, auditHtml, auditText, guidePage } from './design-audit.js';
 import { writeCheckManifest, checkBuild, writeCheckScripts } from './check.js';
 import { aiFixFrame } from './ai-fix.js';
+import { WORK, packageDir } from './paths.js';
 import { aiSemanticFrame, lintSemantics } from './ai-semantic.js';
 
 const HELP = `
@@ -88,8 +89,8 @@ ds-build build <пакет.zip> [ещё части.zip …] [опции]
                        (по умолчанию — только когда без неё слои не на своих местах)
   --no-semantic        без семантических тегов (только div)
   --jobs <N>           сколько фреймов проверять одновременно (по умолчанию — ядер процессора, не больше 4)
-  --no-keep-package    не сохранять пакет в <out>/.package (по умолчанию сохраняется — сборку можно дополнить:
-                       ds-build build <прошлая сборка>/.package новая.zip --out <новая>)
+  --no-keep-package    не сохранять пакет в <out>/_проверка/.package (по умолчанию сохраняется — сборку можно дополнить:
+                       ds-build build <прошлая сборка>/_проверка/.package новая.zip --out <новая>)
   --no-cache           пересобрать все фреймы; по умолчанию фреймы без изменений берутся из кэша
                        (~/.cache/ds-build/frames; кэш сбрасывается при обновлении программы)
   --svg-files          векторы — файлами <img src="….svg">; по умолчанию небольшие SVG вставляются в страницу
@@ -172,7 +173,8 @@ function resolvePackages(inputs) {
 }
 
 function resolvePackageDir(input) {
-  if (!input.endsWith('.zip')) return input;
+  // папка прошлой сборки вместо её пакета — берём сохранённую выгрузку из неё
+  if (!input.endsWith('.zip')) return fs.existsSync(path.join(input, 'manifest.json')) || !fs.existsSync(path.join(packageDir(input), 'manifest.json')) ? input : packageDir(input);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-package-'));
   unzipFile(input, dir);
   // zip может содержать папку верхнего уровня
@@ -268,11 +270,20 @@ async function build(args) {
   const pkgDir = resolvePackages(args._.slice(1));
   const pkg = loadPackage(pkgDir);
   const out = path.resolve(args.out);
-  fs.mkdirSync(out, { recursive: true });
-  // пакет, из которого собрано, — рядом со сборкой (.package): её можно дополнить новой выгрузкой
+  // служебное (папки экранов, картинки и шрифты для них, выгрузка плагина) — в _проверка/, сверху — результат
+  const work = path.join(out, WORK);
+  fs.mkdirSync(work, { recursive: true });
+  // сборки до 0.3.50 держали всё в корне — убрать старые служебные папки, чтобы не путались с новыми
+  if (fs.existsSync(path.join(out, 'report.json'))) {
+    for (const n of fs.readdirSync(out)) {
+      if (n === '.package' && path.resolve(pkgDir) === path.join(out, '.package')) continue;
+      if (/-\d+_\d+(\.|$)|\.responsive$/.test(n) || ['assets', 'screens', 'tokens.css', 'fonts.css'].includes(n) || /^extra-\d+\.css$/.test(n)) fs.rmSync(path.join(out, n), { recursive: true, force: true });
+    }
+  }
+  // пакет, из которого собрано, — рядом со сборкой (_проверка/.package): её можно дополнить новой выгрузкой
   // (ds-build build <сборка>/.package новая.zip) или пересобрать без повторной выгрузки
   if (args.keepPackage) {
-    const keep = path.join(out, '.package');
+    const keep = path.join(work, '.package');
     if (path.resolve(pkgDir) !== keep) {
       fs.rmSync(keep, { recursive: true, force: true });
       fs.cpSync(pkgDir, keep, { recursive: true });
@@ -288,7 +299,7 @@ async function build(args) {
       tokenJson = toTokens(ds);
       // палитра, подобранная по экранам, — в сохранённый пакет: сборка-дополнение возьмёт те же токены,
       // и прежние экраны останутся в кэше (иначе новые экраны чуть сдвигают палитру и меняют CSS всех)
-      const keep = path.join(out, '.package');
+      const keep = path.join(work, '.package');
       if (args.keepPackage && fs.existsSync(path.join(keep, 'manifest.json'))) {
         fs.writeFileSync(path.join(keep, 'tokens.json'), JSON.stringify(tokenJson, null, 2));
         const m = JSON.parse(fs.readFileSync(path.join(keep, 'manifest.json'), 'utf8'));
@@ -300,16 +311,19 @@ async function build(args) {
   const pkgJson = (rel) => { const f = rel && path.join(pkg.dir, rel); return f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null; };
   // переменные и стили эффектов из Figma — главнее угаданных по пикселям токенов
   const tokens = loadTokens(tokenJson, pkgJson(pkg.manifest.variables || 'variables.json'), pkgJson(pkg.manifest.styles || 'styles.json'));
-  copyAssets(pkg, out);
-  fs.writeFileSync(path.join(out, 'tokens.css'), tokens.css() || '/* токенов нет */\n');
+  copyAssets(pkg, work);
+  fs.writeFileSync(path.join(work, 'tokens.css'), tokens.css() || '/* токенов нет */\n');
   // шрифты макета: бесплатные — из npm, остальные должны быть установлены в системе
   const fontFiles = [];
   let missingFonts = [];
   if (args.fonts !== 'none') {
     const fams = familiesOf(pkg);
     const res = ensureFonts(fams, defaultCacheDir(), { log: (m) => console.log(m) });
-    const css = buildFontsCss(res.dir, res.found, facesOf(pkg));
-    if (css) { fs.writeFileSync(path.join(out, 'fonts.css'), css); fontFiles.push('fonts.css'); }
+    // только наборы символов, которые есть в текстах макета: странице на английском не нужны кириллица, вьетнамский и т. п.
+    const chars = new Set();
+    for (const fr of pkg.frames) (function walk(n) { if (n.text?.characters) for (const c of n.text.characters) chars.add(c); (n.children || []).forEach(walk); })(fr.tree());
+    const css = buildFontsCss(res.dir, res.found, facesOf(pkg), chars);
+    if (css) { fs.writeFileSync(path.join(work, 'fonts.css'), css); fontFiles.push('fonts.css'); }
     console.log(`Шрифты: ${res.found.length ? res.found.join(', ') + ' — подключены' : 'из npm не нужны'}` +
       (res.missing.length ? `; не найдены в npm (установите в систему): ${res.missing.join(', ')}` : ''));
     missingFonts = res.missing;
@@ -321,7 +335,7 @@ async function build(args) {
   }
   const extraCss = [...fontFiles, ...args.css.map((f, i) => {
     const name = `extra-${i + 1}.css`;
-    fs.copyFileSync(f, path.join(out, name));
+    fs.copyFileSync(f, path.join(work, name));
     return name;
   })];
 
@@ -372,21 +386,21 @@ async function build(args) {
   const cacheRoot = path.join(defaultCacheDir(), 'frames');
   const optKey = crypto.createHash('sha256').update(JSON.stringify([
     programHash(), args.layout, args.threshold, args.textThreshold, args.textAreaThreshold, args.refine, args.semantic, args.inlineSvg, args.ai, args.verify, !!args.allowAbsolute, !!args.aiFix,
-    tokens.css(), extraCss, fs.existsSync(path.join(out, 'fonts.css')) ? fs.readFileSync(path.join(out, 'fonts.css'), 'utf8').replace(/url\([^)]*\)/g, '') : '', pkg.scale,
+    tokens.css(), extraCss, fs.existsSync(path.join(work, 'fonts.css')) ? fs.readFileSync(path.join(work, 'fonts.css'), 'utf8').replace(/url\([^)]*\)/g, '') : '', pkg.scale,
   ])).digest('hex');
   const slots = [];
   const failedFrames = [];
   const aiFixBudget = { left: args.aiFix ? (args.aiFixMax || 40) : 0, semLeft: args.aiFix ? (args.aiFixMax || 40) : 0, queue: Promise.resolve() };
   let cached = 0, doneCount = 0;
   // переходы прототипа «Navigate to» → страница фрейма из этой сборки (папки фреймов лежат рядом)
-  const frameDirs = new Map(frames.map((f) => [f.id, safe(`${f.name}-${f.id}`)]));
-  const frameHref = (id) => (frameDirs.has(id) ? `../${frameDirs.get(id)}/index.html` : null);
+  const frameDirs = new Map(frames.map((f) => [f.id, `${WORK}/${safe(`${f.name}-${f.id}`)}`]));
+  const frameHref = (id) => (frameDirs.has(id) ? `../${path.posix.basename(frameDirs.get(id))}/index.html` : null);
 
   try {
     const buildFrame = async (f, idx) => {
       const tree = applyImageSet(f.tree(), imageSet);
       const textArea = textAreaOf(tree, pkg.scale);
-      const dirName = safe(`${f.name}-${f.id}`);
+      const dirName = `${WORK}/${safe(`${f.name}-${f.id}`)}`;
       const fdir = path.join(out, dirName);
       fs.mkdirSync(fdir, { recursive: true });
       fs.writeFileSync(path.join(fdir, 'tree.json'), JSON.stringify(tree)); // для ds-build check: где расходится
@@ -905,7 +919,7 @@ async function build(args) {
           const html = fs.readFileSync(path.join(out, p.dir, 'index.html'), 'utf8');
           const chk = path.join(out, `${p.dir}.${fw}-check`);
           fs.mkdirSync(chk, { recursive: true });
-          fs.writeFileSync(path.join(chk, 'index.html'), checkPageHtml(html, markup[p.component], p.dir, 'fw.css'));
+          fs.writeFileSync(path.join(chk, 'index.html'), checkPageHtml(html, markup[p.component], path.posix.basename(p.dir), 'fw.css'));
           const r = await renderPage(browser, path.join(chk, 'index.html'), { width: p.width, height: p.height, scale: pkg.scale, out: path.join(chk, 'render.png') });
           const d = comparePng(path.join(out, p.dir, 'render.png'), path.join(chk, 'render.png'), path.join(chk, 'diff.png'));
           const g = checkGeometry(p.tree, r.boxes);
@@ -945,7 +959,7 @@ async function build(args) {
  * с понятными именами: по ним агент видит все экраны и состояния, не открывая папки проверки.
  */
 function writeRootAgents(out, { file, results, codeOf, responsive, frames, frameworks, threshold, notes = { components: [], layers: [] }, failed = [], scripts = false, blockOf = new Map() }) {
-  const scr = path.join(out, 'screens');
+  const scr = path.join(out, WORK, 'screens');
   fs.rmSync(scr, { recursive: true, force: true });
   const rows = [];
   const pageOf = new Map(frames.map((f) => [f.name + '|' + f.id, f.page]));
@@ -955,7 +969,7 @@ function writeRootAgents(out, { file, results, codeOf, responsive, frames, frame
     let shot = '';
     if (fs.existsSync(ref)) {
       fs.mkdirSync(scr, { recursive: true });
-      shot = `screens/${String(i + 1).padStart(2, '0')}-${r.dir.replace(/-\d+_\d+$/, '')}.png`;
+      shot = `${WORK}/screens/${String(i + 1).padStart(2, '0')}-${path.basename(r.dir).replace(/-\d+_\d+$/, '')}.png`;
       fs.copyFileSync(ref, path.join(out, shot));
     }
     const layout = r.mode === 'absolute' ? '**координаты** — как код не годится, только размеры'
@@ -980,8 +994,9 @@ function writeRootAgents(out, { file, results, codeOf, responsive, frames, frame
     `- \`screens/\` — макеты из Figma (PNG, как в Figma): эталон всех экранов и состояний. Список — ниже.`,
     '- `design-system/` — токены: `tokens.json`, `variables.css` и описание дизайн-системы.',
     '- `report.html` — итог сверки с макетами по каждому экрану.',
-    '- **Не нужно читать:** папки экранов вида `Имя-12_34/` (`render.png`, `diff.png`, `reference.png`, `index.html`, `tree.json` — служебные файлы проверки), `fonts.css`, `tokens.css`, `report.json`, `check.json`, `assets/`, `.check/`.',
-    '- `.package/` — исходная выгрузка из Figma (дерево слоёв `frames/*.json`, `variables.json`, `styles.json`, `components.json`). Открывай, только если в коде не хватает данных: точное значение, имя переменной, свойство компонента.',
+    `- \`${WORK}/\` — служебное: папки экранов вида \`Имя-12_34/\` (\`reference.png\` — эталон из Figma, \`render.png\`, \`diff.png\`, \`tree.json\`, рабочие \`index.html\`/\`styles.css\`), \`screens/\` (картинки макетов), \`assets/\`, \`fonts.css\`, \`tokens.css\`. Код из этих папок не бери: он со служебными метками; эталон и дерево слоёв — смотри.`,
+    '- **Не нужно читать:** `report.json`, `check.json`, `.check/`.',
+    `- \`${WORK}/.package/\` — исходная выгрузка из Figma (дерево слоёв \`frames/*.json\`, \`variables.json\`, \`styles.json\`, \`components.json\`). Открывай, только если в коде не хватает данных: точное значение, имя переменной, свойство компонента.`,
     '',
     '## Как доводить вёрстку до макета',
     '',

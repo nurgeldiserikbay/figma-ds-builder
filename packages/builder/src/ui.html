@@ -591,6 +591,7 @@ async function loadBuilds() {
         ${b.pkg ? `<button type="button" data-extend="${esc(b.name)}" title="${esc(t('Добавить к этой сборке другую выгрузку того же файла: прежние экраны возьмутся готовыми, свёрстаны будут только новые'))}">${t('дополнить')}</button>` : ''}
         ${b.audit != null ? `<a href="${base}/design-audit.html" target="_blank" rel="noopener">${t('анализ макета')}</a>` : ''}
         ${b.ds ? `<a href="${base}/design-system/design-system.md" target="_blank" rel="noopener">${t('дизайн-система')}</a>` : ''}
+        ${['html', 'react', 'vue'].filter((w) => b[w]).map((w) => `<a href="/api/download?name=${encodeURIComponent(b.name)}&what=${w}" download title="${esc(t('Архив только с готовой вёрсткой, без служебных файлов проверки'))}">${tf('скачать {what}', { what: w === 'html' ? 'HTML' : w === 'react' ? 'React' : 'Vue' })}</a>`).join('')}
         <button type="button" data-open="${esc(b.name)}">${t('папка')}</button>
         ${b.react ? `<button type="button" data-open="${esc(b.name)}/react">React</button>` : ''}
         ${b.vue ? `<button type="button" data-open="${esc(b.name)}/vue">Vue</button>` : ''}

@@ -4,6 +4,8 @@
 //
 // Защита: слушает только 127.0.0.1; одноразовый ключ в адресе → cookie SameSite=Strict
 // (чужие сайты не могут дергать API); проверка Host против DNS rebinding; пути не выходят из папки сборок.
+import { zipDir } from './zip.js';
+import { packageDir } from './paths.js';
 import { aiProviders, readAiSettings, writeAiSettings, aiEnv, maskAi, mergeAi, ollamaStatus, ollamaPull, ollamaFind, ollamaStart, listModels, testProviders } from './ai.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -39,7 +41,7 @@ function auditScore(dir) {
 function summary(home, name) {
   const dir = path.join(home, name);
   const file = path.join(dir, 'report.json');
-  const pkgMan = path.join(dir, '.package', 'manifest.json');
+  const pkgMan = path.join(packageDir(dir), 'manifest.json');
   const hasPkg = fs.existsSync(pkgMan);
   if (!fs.existsSync(file)) {
     const af = path.join(dir, 'design-audit.json');
@@ -200,7 +202,7 @@ export async function startUi({ port = 0, open = true, home = defaultHome(), log
         const name = u.searchParams.get('name') || '';
         const dir = path.resolve(home, name);
         if (!name || /[\\/]/.test(name) || name.startsWith('.') || path.dirname(dir) !== home) return send(400, { error: 'неверное имя сборки' });
-        if (!['report.json', 'design-audit.json', '.package/manifest.json'].some((f) => fs.existsSync(path.join(dir, f)))) return send(404, { error: 'нет такой сборки' });
+        if (!['report.json', 'design-audit.json', '.package/manifest.json', '_проверка/.package/manifest.json'].some((f) => fs.existsSync(path.join(dir, f)))) return send(404, { error: 'нет такой сборки' });
         if ([...jobs.values()].some((j) => !j.done && j.name === name)) return send(409, { error: 'сборка ещё идёт' });
         try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (e) {
           return send(500, { error: 'Не удалось удалить: какой-то файл открыт в другой программе. Закройте его и попробуйте снова.' });
@@ -248,7 +250,7 @@ export async function startUi({ port = 0, open = true, home = defaultHome(), log
         if (baseName) {
           const bdir = path.resolve(home, baseName);
           if (/[\\/]/.test(baseName) || baseName.startsWith('.') || path.dirname(bdir) !== home) return send(400, { error: 'неверное имя сборки' });
-          basePkg = path.join(bdir, '.package');
+          basePkg = packageDir(bdir);
           if (!fs.existsSync(path.join(basePkg, 'manifest.json'))) return send(400, { error: 'У этой сборки нет сохранённого пакета (она сделана до версии 0.3.29). Добавьте её архивы вместе с новыми.' });
         }
         if (basePkg && !session) {
@@ -314,6 +316,17 @@ export async function startUi({ port = 0, open = true, home = defaultHome(), log
         if (!fs.existsSync(target)) return send(404, { error: 'нет такой папки' });
         openPath(target);
         return send(200, { ok: true });
+      }
+      // скачать вёрстку: только html/ (или react/, vue/) одним архивом, без служебных файлов проверки
+      if (req.method === 'GET' && u.pathname === '/api/download') {
+        const name = u.searchParams.get('name') || '', what = u.searchParams.get('what') || 'html';
+        if (!['html', 'react', 'vue'].includes(what) || !name || /[\\/]|^\./.test(name)) return send(400, { error: 'неверный запрос' });
+        const src = path.join(home, name, what);
+        if (!fs.existsSync(src)) return send(404, { error: 'нет такой папки' });
+        const file = `${name}-${what}.zip`;
+        const buf = zipDir(src, what);
+        res.writeHead(200, { 'content-type': 'application/zip', 'content-length': buf.length, 'content-disposition': `attachment; filename="${what}.zip"; filename*=UTF-8''${encodeURIComponent(file)}`, 'cache-control': 'no-store' });
+        return res.end(buf);
       }
       if (req.method === 'GET' && u.pathname.startsWith('/out/')) {
         const rel = decodeURIComponent(u.pathname.slice(5));

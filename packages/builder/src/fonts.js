@@ -84,7 +84,27 @@ export function facesOf(pkg) {
  * faces — только начертания из макета (иначе в вёрстку попадают все насыщенности и курсивы — сотни файлов);
  * формат — только woff2: его понимают все браузеры, woff-запасной лишь удваивает число файлов.
  */
-export function buildFontsCss(fontsDir, families = null, faces = null) {
+/** Диапазоны unicode-range («U+0000-00FF, U+0131») → проверка: есть ли в них хоть один символ из набора. */
+export function rangeHits(range, chars) {
+  const parts = String(range).split(',').map((r) => r.trim().replace(/^U\+/i, '')).filter(Boolean).map((r) => {
+    if (r.includes('?')) return [parseInt(r.replace(/\?/g, '0'), 16), parseInt(r.replace(/\?/g, 'F'), 16)];
+    const [a, b] = r.split('-');
+    return [parseInt(a, 16), parseInt(b || a, 16)];
+  });
+  for (const c of chars) { const cp = c.codePointAt(0); if (parts.some(([a, b]) => cp >= a && cp <= b)) return true; }
+  return false;
+}
+
+/** Оставить только @font-face, в диапазон которых попадает хоть один символ текстов макета (кириллица, латиница…). */
+export function keepUsedFaces(css, chars) {
+  if (!chars?.size) return css;
+  return css.replace(/(\/\*[^*]*\*\/\s*)?@font-face\s*\{[^}]*\}/g, (block) => {
+    const m = block.match(/unicode-range:\s*([^;}]+)/i);
+    return !m || rangeHits(m[1], chars) ? block : '';
+  }).replace(/\n{3,}/g, '\n\n');
+}
+
+export function buildFontsCss(fontsDir, families = null, faces = null, chars = null) {
   const root = path.join(fontsDir, 'node_modules', '@fontsource');
   if (!fs.existsSync(root)) return '';
   const want = families ? new Set(families.map(slugOf)) : null;
@@ -100,5 +120,5 @@ export function buildFontsCss(fontsDir, families = null, faces = null) {
         .replace(/url\(\.\/files\/([^)]+)\)/g, (_, file) => `url(${pathToFileURL(path.join(dir, 'files', file)).href})`));
     }
   }
-  return out.join('\n');
+  return keepUsedFaces(out.join('\n'), chars);
 }

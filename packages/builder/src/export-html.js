@@ -9,6 +9,7 @@
 //
 // Отличия от рабочей вёрстки (папки фреймов): нет служебных data-figma-id / data-name, пути относительные,
 // поправки автодоработки привязаны к классам. Проверка — рендер каждой страницы совпадает с рабочей пиксель в пиксель.
+import { resDir } from './paths.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,11 +137,11 @@ export function exportHtml(siteDir, pages, groups = [], meta = {}) {
   const root = path.join(siteDir, 'html');
   fs.rmSync(root, { recursive: true, force: true });
   fs.mkdirSync(path.join(root, 'css'), { recursive: true });
-  copyDir(path.join(siteDir, 'assets'), path.join(root, 'assets'));
+  copyDir(path.join(resDir(siteDir), 'assets'), path.join(root, 'assets'));
 
   // шрифты: из кэша — в html/fonts
   let fonts = '';
-  const fontsCss = path.join(siteDir, 'fonts.css');
+  const fontsCss = path.join(resDir(siteDir), 'fonts.css');
   if (fs.existsSync(fontsCss)) {
     fs.mkdirSync(path.join(root, 'fonts'), { recursive: true });
     fonts = fs.readFileSync(fontsCss, 'utf8').replace(/url\((file:[^)]+)\)/g, (m, u) => {
@@ -150,9 +151,9 @@ export function exportHtml(siteDir, pages, groups = [], meta = {}) {
       return `url(../fonts/${name})`;
     });
   }
-  for (const f of fs.readdirSync(siteDir).filter((n) => /^extra-\d+\.css$/.test(n))) fonts += '\n' + fs.readFileSync(path.join(siteDir, f), 'utf8');
+  for (const f of fs.readdirSync(resDir(siteDir)).filter((n) => /^extra-\d+\.css$/.test(n))) fonts += '\n' + fs.readFileSync(path.join(resDir(siteDir), f), 'utf8');
   fs.writeFileSync(path.join(root, 'css', 'fonts.css'), fonts);
-  fs.copyFileSync(path.join(siteDir, 'tokens.css'), path.join(root, 'css', 'tokens.css'));
+  fs.copyFileSync(path.join(resDir(siteDir), 'tokens.css'), path.join(root, 'css', 'tokens.css'));
 
   const used = new Set();
   const slugOf = (title) => {
@@ -200,8 +201,9 @@ ${cssFiles.map((c) => `<link rel="stylesheet" href="css/${c}">`).join('\n')}
     const links = [...src.matchAll(/<link rel="stylesheet" href="\.\.\/([^"/]+)\/([^"]+\.css)">/g)];
     let body = src.slice(src.indexOf('<body>'));
     const css = {};
-    for (const [, dir, file] of links) {
+    for (const [, rel, file] of links) {
       // у каждого варианта — свой файл стилей (поправки привязываются к разметке этой страницы)
+      const dir = path.posix.join(path.posix.dirname(g.dir.replace(/\\/g, '/')), rel); // папка экрана рядом с адаптивной
       const n = Object.keys(css).length + 1;
       const r = pageCss(dir, file, `${slug}-${n}`, body, `fix${n}`);
       body = r.html;
@@ -256,7 +258,7 @@ ${out.map((p) => `<li><a href="${p.file}">${p.title.replace(/[<&]/g, '')}</a></l
 `);
   fs.writeFileSync(path.join(root, 'AGENTS.md'), agentsMd('html', {
     pages: out.filter((p) => !p.responsive), resp: out.filter((p) => p.responsive),
-    css: fs.readFileSync(path.join(siteDir, 'tokens.css'), 'utf8'), meta, components: comp.components,
+    css: fs.readFileSync(path.join(resDir(siteDir), 'tokens.css'), 'utf8'), meta, components: comp.components,
   }));
   return { root, pages: out, components: comp.components };
 }

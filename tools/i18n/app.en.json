@@ -200,5 +200,8 @@
  "Сверить код из html/ с макетом после ваших правок или правок ИИ": "Compare the code in html/ with the design after your edits or AI edits",
  "проверить правки": "check edits",
  "Эта сборка сделана до версии 0.3.39 — соберите её снова, чтобы проверять правки": "This build was made before version 0.3.39 — build it again to check edits",
- "Доводить ИИ<small>ИИ проверяет смысл (кнопки, поля, заголовки, подписи, имена классов) и правит стили экранов, не сошедшихся с макетом; остаются только правки, прошедшие сверку</small>": "Polish with AI<small>AI checks the meaning (buttons, fields, headings, labels, class names) and fixes styles on screens that didn't match the design; only fixes that pass the check are kept</small>"
+ "Доводить ИИ<small>ИИ проверяет смысл (кнопки, поля, заголовки, подписи, имена классов) и правит стили экранов, не сошедшихся с макетом; остаются только правки, прошедшие сверку</small>": "Polish with AI<small>AI checks the meaning (buttons, fields, headings, labels, class names) and fixes styles on screens that didn't match the design; only fixes that pass the check are kept</small>",
+ "Архив только с готовой вёрсткой, без служебных файлов проверки": "Archive with the finished layout only, without check files",
+ "скачать {what}": "download {what}",
+ "неверный запрос": "invalid request"
 }

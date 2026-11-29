@@ -46,7 +46,7 @@ assert.ok(page.text.includes(home.split(path.sep).pop()), 'папка сборо
 assert.equal((await req('/api/build?file=x.txt', { method: 'POST', headers: H, body: 'x' })).status, 400, 'не zip');
 
 const zip = zipDir(path.join(here, '..', 'fixtures', 'sample'));
-const start = await req(`/api/build?file=${encodeURIComponent('Sample — ds-package.zip')}&opts=${encodeURIComponent(JSON.stringify({ responsive: true, threshold: '0.1' }))}`,
+const start = await req(`/api/build?file=${encodeURIComponent('Sample — ds-package.zip')}&opts=${encodeURIComponent(JSON.stringify({ responsive: true, threshold: '0.1', html: true }))}`,
   { method: 'POST', headers: { ...H, 'content-type': 'application/zip' }, body: zip });
 assert.equal(start.status, 200, start.text);
 const { id, name } = JSON.parse(start.text);
@@ -137,7 +137,19 @@ assert.ok(!fs.readdirSync(path.join(home, '.uploads')).length, 'загружен
 
 // сборка хранит пакет (.package): собрать снова без выгрузки, дополнить новой выгрузкой
 {
-  assert.ok(fs.existsSync(path.join(home, name, '.package', 'manifest.json')), 'пакет сохранён рядом со сборкой');
+  assert.ok(fs.existsSync(path.join(home, name, '_проверка', '.package', 'manifest.json')), 'пакет сохранён рядом со сборкой');
+  // сверху — результат, служебное — в _проверка/
+  const top = fs.readdirSync(path.join(home, name));
+  assert.ok(!top.some((n) => /-\d+_\d+$|^assets$|^screens$|^tokens\.css$|^\.package$/.test(n)), `служебное не сверху: ${top.join(', ')}`);
+  // скачать вёрстку одним архивом: только html/
+  const dl = await new Promise((ok, fail) => http.get(`${base}/api/download?name=${encodeURIComponent(name)}&what=html`, { headers: H }, (res) => {
+    const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => ok({ status: res.statusCode, type: res.headers['content-type'], buf: Buffer.concat(c) }));
+  }).on('error', fail));
+  assert.equal(dl.status, 200);
+  assert.equal(dl.type, 'application/zip');
+  const names = dl.buf.toString('latin1');
+  assert.ok(names.includes('html/index.html') && !names.includes('reference.png'), 'в архиве — вёрстка без файлов проверки');
+  assert.equal((await req(`/api/download?name=${encodeURIComponent('../x')}&what=html`, { headers: H })).status, 400);
   assert.ok(JSON.parse((await req('/api/builds', { headers: H })).text).builds.find((b) => b.name === name).pkg, 'в списке — можно дополнить');
   for (const bad of ['..', '../x', '.uploads', 'нет-такой'])
     assert.equal((await req(`/api/build?base=${encodeURIComponent(bad)}&opts=%7B%7D`, { method: 'POST', headers: H })).status, 400, `base «${bad}» — нельзя`);
